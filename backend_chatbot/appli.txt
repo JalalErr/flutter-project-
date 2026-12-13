@@ -1,0 +1,196 @@
+import os
+import base64
+import httpx
+import anyio
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from pydantic import BaseModel
+from rag import retrieve_context
+from faster_whisper import WhisperModel
+
+app = FastAPI(title="EMSI Chatbot Backend")
+
+# -----------------------------------------------------------------
+# ⚙️ CONFIGURATION : LOCAL (OLLAMA) vs CLOUD (OPENROUTER)
+# -----------------------------------------------------------------
+USE_OPENROUTER = True  # Mets à False pour utiliser ton Ollama local
+
+# Configuration Ollama Local
+OLLAMA_URL = "http://localhost:11434"
+LOCAL_MODEL = "llama3.2-vision"
+
+# Configuration OpenRouter Cloud
+
+# Initialisation de Whisper pour le micro
+stt_model = WhisperModel("base", device="cpu", compute_type="int8")
+
+# -----------------------------------------------------------------
+# 📦 MODÈLES DE REQUÊTES JSON (Strictement alignés sur Kotlin)
+# -----------------------------------------------------------------
+class ChatRequest(BaseModel):
+    message: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+
+class LocationData(BaseModel):
+    latitude: float
+    longitude: float
+
+
+# 🎛️ CENTRALISATION DES APPELS AUX APIS LLM
+async def generate_llm_response(payload: dict):
+    """ Envoie le payload formaté soit à OpenRouter, soit à Ollama local """
+    if USE_OPENROUTER:
+        headers = {
+            "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "http://localhost:8000"
+        }
+        url = "https://openrouter.ai/api/v1/chat/completions"
+        payload["model"] = ONLINE_MODEL
+    else:
+        headers = {"Content-Type": "application/json"}
+        url = f"{OLLAMA_URL}/api/chat"
+        payload["model"] = LOCAL_MODEL
+
+    async with httpx.AsyncClient(timeout=None) as client:
+        response = await client.post(url, json=payload, headers=headers)
+        
+    if response.status_code != 200:
+        raise HTTPException(status_code=response.status_code, detail=f"Erreur LLM: {response.text}")
+    
+    res_json = response.json()
+    if USE_OPENROUTER:
+        return res_json.get("choices", [{}])[0].get("message", {}).get("content", "")
+    else:
+        return res_json.get("message", {}).get("content", "")
+
+
+# -----------------------------------------------------------------
+# 🎤 1. ENDPOINT MICRO : Traitement Asynchrone & Non-bloquant
+# -----------------------------------------------------------------
+@app.post("/api/chat/audio")
+async def chat_audio(audio: UploadFile = File(...)):
+    try:
+        temp_path = f"temp_{audio.filename}"
+        with open(temp_path, "wb") as buffer:
+            buffer.write(await audio.read())
+        
+        # Exécution de Whisper hors du thread principal pour éviter de figer le serveur
+        segments, _ = await anyio.to_thread.run_sync(
+            lambda: stt_model.transcribe(temp_path, beam_size=5)
+        )
+        user_message = "".join([segment.text for segment in segments])
+        os.remove(temp_path)
+        
+        if not user_message.strip():
+            return {"response": "Je n'ai pas capté de voix dans le fichier audio."}
+        
+        context = retrieve_context(user_message)
+        
+        llm_payload = {
+            "messages": [
+                {"role": "user", "content": f"Contexte EMSI :\n{context}\n\nQuestion de l'étudiant : {user_message}"}
+            ],
+            "stream": False
+        }
+        
+        bot_response = await generate_llm_response(llm_payload)
+        return {"response": bot_response}
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# -----------------------------------------------------------------
+# 📷 2. ENDPOINT CAMÉRA : Vision avec formatage dynamique
+# -----------------------------------------------------------------
+@app.post("/api/chat/vision")
+async def chat_vision(
+    prompt: str = Form(...),       
+    image: UploadFile = File(...)  
+):
+    try:
+        context = retrieve_context(prompt)
+        image_bytes = await image.read()
+        image_base64 = base64.b64encode(image_bytes).decode('utf-8')
+
+        # Formatage du contenu selon la plateforme cible
+        if USE_OPENROUTER:
+            image_data_uri = f"data:image/jpeg;base64,{image_base64}"
+            content_payload = [
+                {"type": "text", "text": f"Contexte EMSI :\n{context}\n\nConsigne sur la photo : {prompt}"},
+                {"type": "image_url", "image_url": {"url": image_data_uri}}
+            ]
+        else:
+            content_payload = f"Contexte EMSI :\n{context}\n\nConsigne sur la photo : {prompt}"
+
+        llm_payload = {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": content_payload
+                }
+            ],
+            "stream": False
+        }
+        
+        # Structure spécifique requise pour Ollama en local
+        if not USE_OPENROUTER:
+            llm_payload["messages"][0]["images"] = [image_base64]
+            
+        bot_response = await generate_llm_response(llm_payload)
+        return {"response": bot_response}
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# -----------------------------------------------------------------
+# 📍 3. ENDPOINT LOCALISATION
+# -----------------------------------------------------------------
+@app.post("/api/chat/location")
+async def chat_location(location: LocationData):
+    try:
+        prompt = (
+            f"L'utilisateur partage sa position GPS actuelle. Latitude : {location.latitude}, Longitude : {location.longitude}. "
+            "Confirme-lui poliment en français que tu as bien reçu sa localisation géographique."
+        )
+        
+        llm_payload = {
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False
+        }
+        
+        bot_response = await generate_llm_response(llm_payload)
+        return {"response": bot_response}
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# -----------------------------------------------------------------
+# 💬 4. CHAT TEXTE CLASSIQUE & AUTH (Harmonisé en /api/chat)
+# -----------------------------------------------------------------
+@app.post("/chat")
+async def chat(request: ChatRequest):
+    context = retrieve_context(request.message)
+    llm_payload = {
+        "messages": [{"role": "user", "content": f"Context:\n{context}\n\nQuestion:\n{request.message}"}],
+        "stream": True
+    }
+    bot_response = await generate_llm_response(llm_payload)
+    return {"response": bot_response}
+
+@app.post("/register")
+def register(request: RegisterRequest):
+    return {"message": "User registered successfully", "email": request.email}
+
+@app.post("/login")
+def login(request: LoginRequest):
+    return {"message": "Login successful", "token": "fake-jwt-token"}

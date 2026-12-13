@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+python-multipart
+pydantic
+httpx
+anyio
+faster-whisper
+chromadb
+sentence-transformers
+langchain-text-splitters
+pypdf
+pymupdf
+pillow

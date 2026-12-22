@@ -66,5 +66,13 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Cette application utilise le microphone pour envoyer des questions vocales au chatbot EMSI.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Cette application utilise la caméra pour prendre une photo et analyser l’image (notamment détecter le Directeur de l’EMSI).</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Cette application accède à vos photos pour sélectionner une image à analyser avec le chatbot EMSI.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Cette application utilise votre position GPS pour trouver le campus EMSI le plus proche.</string>
 </dict>
 </plist>

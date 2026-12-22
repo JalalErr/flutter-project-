@@ -8,9 +8,8 @@ class SupabaseConfig {
   //static const String publishableKey = 'sb_publishable_lEp0rLT0_YLXquh9Sfz3rQ_ega_ZcFV';
 
 
-  static const String url = 'https://eedyunrjnhfpreaqhcsh.supabase.co';
-  static const String publishableKey = 'sb_publishable_cQsfMh_HB89_RfnybYrd2A_xAdTZnkh';
-
+  static const String url = 'https://cvhxyjbqzutpbxegjzzp.supabase.co';
+  static const String publishableKey = 'sb_publishable_WgMmli-W_g7GpmPaA-ve4g_eiG-YE88';
 
   //static const String url = String.fromEnvironment('supa_url');
   //static const String publishableKey = String.fromEnvironment('supa_publishkey');

@@ -11,3 +11,4 @@ langchain-text-splitters
 pypdf
 pymupdf
 pillow
+opencv-python-headless
